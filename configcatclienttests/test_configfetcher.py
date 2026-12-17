@@ -1,3 +1,4 @@
+import json
 import logging
 import unittest
 import requests
@@ -5,23 +6,27 @@ from configcatclient.configcatoptions import Hooks
 from configcatclient.logger import Logger
 
 from unittest import mock
-from unittest.mock import Mock
 
 from configcatclient.configfetcher import ConfigFetcher
 
 logging.basicConfig(level=logging.WARN)
 log = Logger('configcat', Hooks())
 
+test_json = {"test": "json"}
+
+
+def create_response(status_code, body='', headers=None):
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = body.encode('utf-8')
+    response.headers.update(headers or {})
+    return response
+
 
 class ConfigFetcherTests(unittest.TestCase):
     def test_simple_fetch_success(self):
         with mock.patch.object(requests, 'get') as request_get:
-            test_json = {"test": "json"}
-            response_mock = Mock()
-            request_get.return_value = response_mock
-            response_mock.json.return_value = test_json
-            response_mock.status_code = 200
-            response_mock.headers = {}
+            request_get.return_value = create_response(200, json.dumps(test_json))
             fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
             fetch_response = fetcher.get_configuration()
             self.assertTrue(fetch_response.is_fetched())
@@ -30,26 +35,15 @@ class ConfigFetcherTests(unittest.TestCase):
     def test_fetch_not_modified_etag(self):
         with mock.patch.object(requests, 'get') as request_get:
             etag = 'test'
-            test_json = {"test": "json"}
             fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
 
-            response_mock = Mock()
-            response_mock.json.return_value = test_json
-            response_mock.status_code = 200
-            response_mock.headers = {'ETag': etag}
-
-            request_get.return_value = response_mock
+            request_get.return_value = create_response(200, json.dumps(test_json), {'ETag': etag})
             fetch_response = fetcher.get_configuration()
             self.assertTrue(fetch_response.is_fetched())
             self.assertEqual(test_json, fetch_response.entry.config)
             self.assertEqual(etag, fetch_response.entry.etag)
 
-            response_not_modified_mock = Mock()
-            response_not_modified_mock.json.return_value = {}
-            response_not_modified_mock.status_code = 304
-            response_not_modified_mock.headers = {'ETag': etag}
-
-            request_get.return_value = response_not_modified_mock
+            request_get.return_value = create_response(304, headers={'ETag': etag})
             fetch_response = fetcher.get_configuration(etag)
             self.assertFalse(fetch_response.is_fetched())
 
@@ -77,11 +71,7 @@ class ConfigFetcherTests(unittest.TestCase):
 
     def test_404_failed_fetch_response(self):
         with mock.patch.object(requests, 'get') as request_get:
-            response_mock = Mock()
-            request_get.return_value = response_mock
-            response_mock.json.return_value = {}
-            response_mock.status_code = 404
-            response_mock.headers = {}
+            request_get.return_value = create_response(404)
             fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
             fetch_response = fetcher.get_configuration()
             self.assertTrue(fetch_response.is_failed())
@@ -91,17 +81,83 @@ class ConfigFetcherTests(unittest.TestCase):
 
     def test_403_failed_fetch_response(self):
         with mock.patch.object(requests, 'get') as request_get:
-            response_mock = Mock()
-            request_get.return_value = response_mock
-            response_mock.json.return_value = {}
-            response_mock.status_code = 403
-            response_mock.headers = {}
+            request_get.return_value = create_response(403)
             fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
             fetch_response = fetcher.get_configuration()
             self.assertTrue(fetch_response.is_failed())
             self.assertFalse(fetch_response.is_transient_error)
             self.assertFalse(fetch_response.is_fetched())
             self.assertTrue(fetch_response.entry.is_empty())
+
+    def test_fetch_empty(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.return_value = create_response(200, '')
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertFalse(fetch_response.is_fetched())
+            self.assertTrue(fetch_response.is_failed())
+            self.assertIn('Unexpected error occurred while trying to fetch config JSON', fetch_response.error)
+
+    def test_fetch_null(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.return_value = create_response(200, 'null')
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertFalse(fetch_response.is_fetched())
+            self.assertTrue(fetch_response.is_failed())
+            self.assertIn('Unexpected error occurred while trying to fetch config JSON', fetch_response.error)
+
+    def test_retry_on_transient_http_error(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.side_effect = [create_response(500), create_response(200, json.dumps(test_json))]
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_fetched())
+            self.assertEqual(2, request_get.call_count)
+
+    def test_retry_on_timeout(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.side_effect = [requests.Timeout('timed out'), create_response(200, json.dumps(test_json))]
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_fetched())
+            self.assertEqual(2, request_get.call_count)
+
+    def test_retry_on_unexpected_error(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.side_effect = [requests.ConnectionError('connection reset'),
+                                       create_response(200, json.dumps(test_json))]
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_fetched())
+            self.assertEqual(2, request_get.call_count)
+
+    def test_retry_on_transient_http_error_both_fail(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.return_value = create_response(500)
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_failed())
+            self.assertTrue(fetch_response.is_transient_error)
+            self.assertEqual(2, request_get.call_count)
+
+    def test_no_retry_on_403(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.return_value = create_response(403)
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_failed())
+            self.assertFalse(fetch_response.is_transient_error)
+            self.assertEqual(1, request_get.call_count)
+
+    def test_no_retry_on_404(self):
+        with mock.patch.object(requests, 'get') as request_get:
+            request_get.return_value = create_response(404)
+            fetcher = ConfigFetcher(sdk_key='', log=log, mode='m')
+            fetch_response = fetcher.get_configuration()
+            self.assertTrue(fetch_response.is_failed())
+            self.assertFalse(fetch_response.is_transient_error)
+            self.assertEqual(1, request_get.call_count)
 
     def test_server_side_etag(self):
         fetcher = ConfigFetcher(sdk_key='PKDVCLf-Hq-h-kCzMp-L7Q/HhOWfwVtZ0mb30i9wi17GQ',
