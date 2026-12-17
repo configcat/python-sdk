@@ -110,13 +110,13 @@ def mocked_requests_get_forced_2(*args, **kwargs):
 
 
 call_to_global = mock.call('https://cdn-global.configcat.com/configuration-files//config_v6.json',
-                           auth=ANY, headers=ANY, proxies=ANY, timeout=ANY)
+                           auth=ANY, headers=ANY, hooks=ANY, proxies=ANY, timeout=ANY)
 call_to_eu = mock.call('https://cdn-eu.configcat.com/configuration-files//config_v6.json',
-                       auth=ANY, headers=ANY, proxies=ANY, timeout=ANY)
+                       auth=ANY, headers=ANY, hooks=ANY, proxies=ANY, timeout=ANY)
 call_to_custom = mock.call('https://custom.configcat.com/configuration-files//config_v6.json',
-                           auth=ANY, headers=ANY, proxies=ANY, timeout=ANY)
+                           auth=ANY, headers=ANY, hooks=ANY, proxies=ANY, timeout=ANY)
 call_to_forced = mock.call('https://forced.configcat.com/configuration-files//config_v6.json',
-                           auth=ANY, headers=ANY, proxies=ANY, timeout=ANY)
+                           auth=ANY, headers=ANY, hooks=ANY, proxies=ANY, timeout=ANY)
 
 
 class DataGovernanceTests(unittest.TestCase):
