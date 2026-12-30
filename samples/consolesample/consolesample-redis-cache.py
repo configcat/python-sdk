@@ -36,6 +36,7 @@ class RedisConfigCatCache(ConfigCache):
 
 if __name__ == '__main__':
     redis_cache = RedisConfigCatCache(
+        # Replace the below with your own connection settings
         host="localhost",
         port=6379,
         username="default",
