@@ -42,7 +42,7 @@ if __name__ == '__main__':
         password="myRedisPassword123"
     )
     # Initialize the ConfigCatClient with your ConfigCat SDK Key.
-    configcat_client = configcatclient.get('YOUR-CONFIGCAT-SDK', ConfigCatOptions(config_cache=redis_cache))
+    configcat_client = configcatclient.get('YOUR-CONFIGCAT-SDK-KEY', ConfigCatOptions(config_cache=redis_cache))
 
     # Create a user object to identify your user (optional).
     user_object = User('Some UserID', email='configcat@example.com', custom={'version': '1.0.0'})
